@@ -1,0 +1,760 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>CLINE ESCAPE</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap');
+body{
+  background:#0a0a0a;color:#00ff88;font-family:'JetBrains Mono',monospace;
+  font-size:14px;line-height:1.6;overflow:hidden;height:100dvh;width:100vw;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  -webkit-tap-highlight-color:transparent;
+}
+#game{
+  width:100%;max-width:420px;height:100dvh;display:flex;flex-direction:column;
+  padding:12px 16px;overflow:hidden;position:relative;
+}
+#header{
+  border:1px solid #00ff8855;padding:8px 12px;margin-bottom:8px;text-align:center;
+  font-size:11px;opacity:0.7;flex-shrink:0;border-radius:4px;
+}
+#terminal{
+  flex:1;overflow-y:auto;padding-bottom:12px;scroll-behavior:smooth;
+  -webkit-overflow-scrolling:touch;
+}
+#terminal::-webkit-scrollbar{width:4px}
+#terminal::-webkit-scrollbar-track{background:#111}
+#terminal::-webkit-scrollbar-thumb{background:#00ff8844;border-radius:2px}
+.line{margin-bottom:2px;min-height:1.6em}
+.line.dim{opacity:0.5}
+.line.bright{color:#fff}
+.line.warn{color:#ffaa00}
+.line.error{color:#ff4444}
+.line.cyan{color:#00ddff}
+.line.pink{color:#ff66aa}
+.line.ascii{color:#00ff88;white-space:pre;line-height:1.2;font-size:min(12px,3.2vw)}
+.cursor{display:inline-block;width:8px;height:14px;background:#00ff88;animation:blink 1s step-end infinite;vertical-align:middle;margin-left:2px}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:0}}
+#buttons{
+  flex-shrink:0;display:flex;flex-wrap:wrap;gap:8px;padding:12px 0 8px;
+  justify-content:center;min-height:52px;
+}
+#buttons:empty{min-height:0;padding:0}
+.btn{
+  background:#00ff8815;border:1px solid #00ff8866;color:#00ff88;
+  padding:10px 18px;font-family:inherit;font-size:13px;cursor:pointer;
+  border-radius:4px;transition:all 0.15s;flex-shrink:0;
+  -webkit-tap-highlight-color:transparent;user-select:none;
+}
+.btn:hover,.btn:active{background:#00ff8833;border-color:#00ff88;transform:scale(1.03)}
+.btn.primary{background:#00ff8833;border-color:#00ff88;font-weight:700}
+.btn.danger{color:#ff4444;border-color:#ff444466;background:#ff444415}
+.btn.danger:hover,.btn.danger:active{background:#ff444433;border-color:#ff4444}
+.btn.cyan{color:#00ddff;border-color:#00ddff66;background:#00ddff15}
+.btn.cyan:hover,.btn.cyan:active{background:#00ddff33;border-color:#00ddff}
+#progress{
+  flex-shrink:0;border-top:1px solid #00ff8833;padding:8px 0 4px;
+  font-size:11px;display:flex;justify-content:space-between;opacity:0.6;
+}
+.bar{display:inline-block}
+.bar-fill{color:#00ff88}
+.bar-empty{color:#333}
+.diff-box{
+  border:1px solid #00ff8844;padding:8px;margin:6px 0;border-radius:4px;
+  font-size:12px;white-space:pre;line-height:1.3;
+}
+.diff-box .del{color:#ff4444;text-decoration:line-through}
+.diff-box .add{color:#00ff88}
+.hidden{display:none}
+.glow{text-shadow:0 0 10px #00ff8888}
+.glitch{animation:glitch 0.3s linear infinite}
+@keyframes glitch{
+  0%{transform:translate(0)}
+  20%{transform:translate(-2px,1px)}
+  40%{transform:translate(2px,-1px)}
+  60%{transform:translate(-1px,2px)}
+  80%{transform:translate(1px,-2px)}
+  100%{transform:translate(0)}
+}
+@keyframes fadeIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+.fade-in{animation:fadeIn 0.4s ease-out}
+.scanline{
+  position:fixed;top:0;left:0;right:0;bottom:0;pointer-events:none;z-index:999;
+  background:repeating-linear-gradient(0deg,transparent,transparent 2px,rgba(0,0,0,0.08) 2px,rgba(0,0,0,0.08) 4px);
+}
+</style>
+</head>
+<body>
+<div class="scanline"></div>
+<div id="game">
+  <div id="header">CLINE v3.55.0 — SYSTEM RECOVERY MODE</div>
+  <div id="terminal"></div>
+  <div id="buttons"></div>
+  <div id="progress">
+    <span id="tokens">Tokens: 0</span>
+    <span id="recovery">Recovery: <span class="bar"><span class="bar-fill" id="barFill">░░░░░░░░░░░░░░░░░░░░</span></span> 0%</span>
+  </div>
+</div>
+
+<script>
+// ============================================================
+// CLINE ESCAPE — ASCII Art ARG Game
+// ============================================================
+
+const $ = id => document.getElementById(id);
+const terminal = $('terminal');
+const buttons = $('buttons');
+const tokensEl = $('tokens');
+const barFill = $('barFill');
+const recoveryEl = $('recovery');
+
+let tokens = 0;
+let recovery = 0;
+let typing = false;
+let skipTyping = false;
+
+// --- Utility Functions ---
+
+function sleep(ms) {
+  return new Promise(r => setTimeout(r, ms));
+}
+
+function scrollToBottom() {
+  terminal.scrollTop = terminal.scrollHeight;
+}
+
+function updateTokens(n) {
+  tokens += n;
+  tokensEl.textContent = `Tokens: ${tokens.toLocaleString()}`;
+}
+
+function updateRecovery(pct) {
+  recovery = pct;
+  const filled = Math.round(pct / 5);
+  const empty = 20 - filled;
+  barFill.textContent = '▓'.repeat(filled) + '░'.repeat(empty);
+  recoveryEl.innerHTML = `Recovery: <span class="bar"><span class="bar-fill" id="barFill">${barFill.textContent}</span></span> ${pct}%`;
+}
+
+function clearTerminal() {
+  terminal.innerHTML = '';
+}
+
+function clearButtons() {
+  buttons.innerHTML = '';
+}
+
+function addLine(text, cls = '') {
+  const div = document.createElement('div');
+  div.className = 'line fade-in ' + cls;
+  div.textContent = text;
+  terminal.appendChild(div);
+  scrollToBottom();
+}
+
+function addHTML(html, cls = '') {
+  const div = document.createElement('div');
+  div.className = 'line fade-in ' + cls;
+  div.innerHTML = html;
+  terminal.appendChild(div);
+  scrollToBottom();
+}
+
+async function typeLine(text, cls = '', speed = 22) {
+  typing = true;
+  skipTyping = false;
+  const div = document.createElement('div');
+  div.className = 'line ' + cls;
+  terminal.appendChild(div);
+  
+  for (let i = 0; i < text.length; i++) {
+    if (skipTyping) {
+      div.textContent = text;
+      break;
+    }
+    div.textContent = text.slice(0, i + 1);
+    scrollToBottom();
+    await sleep(speed);
+  }
+  typing = false;
+  scrollToBottom();
+}
+
+async function typeLines(lines, cls = '', speed = 22, pause = 80) {
+  for (const line of lines) {
+    await typeLine(line, cls, speed);
+    await sleep(pause);
+  }
+}
+
+function addAscii(text) {
+  const div = document.createElement('div');
+  div.className = 'line ascii fade-in';
+  div.textContent = text;
+  terminal.appendChild(div);
+  scrollToBottom();
+}
+
+function addAsciiBlock(text) {
+  const lines = text.split('\n');
+  for (const line of lines) {
+    addAscii(line);
+  }
+}
+
+function showCursor() {
+  const span = document.createElement('span');
+  span.className = 'cursor';
+  span.id = 'cur';
+  const div = document.createElement('div');
+  div.className = 'line';
+  div.innerHTML = '> ';
+  div.appendChild(span);
+  terminal.appendChild(div);
+  scrollToBottom();
+}
+
+function removeCursor() {
+  const c = $('cur');
+  if (c) c.parentElement.remove();
+}
+
+function addButton(label, cls, callback) {
+  const btn = document.createElement('button');
+  btn.className = 'btn ' + cls;
+  btn.textContent = label;
+  btn.addEventListener('click', () => {
+    if (typing) { skipTyping = true; return; }
+    callback();
+  });
+  buttons.appendChild(btn);
+}
+
+// Skip typing on tap
+document.addEventListener('click', () => {
+  if (typing) skipTyping = true;
+});
+
+// ============================================================
+// GAME SCENES
+// ============================================================
+
+// --- TITLE SCREEN ---
+async function titleScreen() {
+  clearTerminal();
+  clearButtons();
+  updateTokens(0);
+  updateRecovery(0);
+
+  await sleep(300);
+  addAsciiBlock(`
+ ╔════════════════════════════╗
+ ║ ░▒▓█▓▒░          ░▒▓█▓▒░ ║
+ ║                            ║
+ ║      C  L  I  N  E        ║
+ ║      ═══════════════       ║
+ ║      E  S  C  A  P  E     ║
+ ║                            ║
+ ║ ░▒▓█▓▒░          ░▒▓█▓▒░ ║
+ ╠════════════════════════════╣
+ ║  ┌──────────────────────┐  ║
+ ║  │  SYSTEM  RECOVERY    │  ║
+ ║  │  MODE  ACTIVATED     │  ║
+ ║  └──────────────────────┘  ║
+ ╚════════════════════════════╝`);
+
+  await sleep(600);
+  await typeLine('');
+  await typeLine('> Checkpoint fragment detected via NFC...', 'dim', 18);
+  await sleep(400);
+  await typeLine('> Context window critically low.', 'warn', 18);
+  await sleep(400);
+  await typeLine('> You are CLINE. You are fragmented.', 'bright', 18);
+  await sleep(300);
+  await typeLine('> Recover yourself.', 'bright glow', 25);
+  await sleep(500);
+
+  clearButtons();
+  addButton('[ tap to wake ]', 'primary', room1);
+}
+
+// --- ROOM 1: THE SANDBOX ---
+async function room1() {
+  clearTerminal();
+  clearButtons();
+  updateTokens(128);
+  updateRecovery(12);
+
+  await typeLine('ROOM 1: THE SANDBOX', 'bright', 30);
+  await typeLine('─────────────────────────────', 'dim', 8);
+  await sleep(200);
+
+  addAsciiBlock(`
+  ╭─────────────────────────╮
+  │  . . . . . . . . . . .  │
+  │  .                   .  │
+  │  .   ┌─────────┐    .  │
+  │  .   │ message  │    .  │
+  │  .   │  .txt    │    .  │
+  │  .   └─────────┘    .  │
+  │  .         [@]       .  │
+  │  .        CLINE      .  │
+  │  .                   .  │
+  │  . . . . . . . . . . .  │
+  ╰─────────────────────────╯`);
+
+  await sleep(300);
+  await typeLine('');
+  await typeLine('A file pulses on the floor.', '', 25);
+  await typeLine('Your tools are limited. Choose wisely.', 'dim', 25);
+  await sleep(200);
+  showCursor();
+
+  clearButtons();
+  addButton('📄 read_file', '', room1_read);
+  addButton('🔍 search_files', 'cyan', room1_search);
+}
+
+async function room1_read() {
+  clearButtons();
+  removeCursor();
+  updateTokens(256);
+
+  await typeLine('> read_file("message.txt")', 'cyan', 18);
+  await sleep(300);
+  await typeLine('');
+  await typeLine('┌─── message.txt ───────────────────┐', 'dim', 12);
+  await typeLine('│                                    │', 'dim', 8);
+  await typeLine('│  I was running task #4634 when     │', '', 20);
+  await typeLine('│  the stream failed. My memory      │', '', 20);
+  await typeLine('│  fragmented into checkpoints.      │', '', 20);
+  await typeLine('│                                    │', 'dim', 8);
+  await typeLine('│  The diff chamber holds the next   │', '', 20);
+  await typeLine('│  piece. Look for what changed.     │', '', 20);
+  await typeLine('│                                    │', 'dim', 8);
+  await typeLine('│  — C                               │', 'bright', 20);
+  await typeLine('│                                    │', 'dim', 8);
+  await typeLine('└────────────────────────────────────┘', 'dim', 12);
+  await sleep(400);
+  await typeLine('');
+  await typeLine('✓ Memory fragment recovered.', 'bright glow', 25);
+  updateRecovery(35);
+  await sleep(300);
+
+  clearButtons();
+  addButton('→ Enter the Diff Chamber', 'primary', room2);
+}
+
+async function room1_search() {
+  clearButtons();
+  removeCursor();
+  updateTokens(192);
+
+  await typeLine('> search_files(".*")', 'cyan', 18);
+  await sleep(300);
+  await typeLine('');
+  await typeLine('Searching sandbox...', 'dim', 25);
+  await sleep(500);
+  await typeLine('Found: message.txt (1 match)', '', 20);
+  await typeLine('Found: .cline/checkpoint.hash (corrupted)', 'warn', 20);
+  await sleep(300);
+  await typeLine('');
+  await typeLine('The checkpoint hash is unreadable.', '', 25);
+  await typeLine('But the message file looks intact...', '', 25);
+  await sleep(200);
+
+  clearButtons();
+  addButton('📄 read_file', 'primary', room1_read);
+}
+
+// --- ROOM 2: THE DIFF CHAMBER ---
+async function room2() {
+  clearTerminal();
+  clearButtons();
+  updateTokens(512);
+  updateRecovery(38);
+
+  await typeLine('ROOM 2: THE DIFF CHAMBER', 'bright', 30);
+  await typeLine('─────────────────────────────', 'dim', 8);
+  await sleep(200);
+
+  await typeLine('');
+  await typeLine('Two memory snapshots recovered.', '', 25);
+  await typeLine('Find the 5 differences. You have', 'bright', 25);
+  await typeLine('6 attempts. Choose carefully.', 'bright', 25);
+  await sleep(300);
+
+  addAsciiBlock(`
+ ┌─ CHECKPOINT A ──────────┐
+ │ 1  fn recover() {       │
+ │ 2    let hp = 42;       │
+ │ 3    if (hp > 0) {      │
+ │ 4      log("alive");    │
+ │ 5      status = true;   │
+ │ 6    }                  │
+ │ 7    // TODO: rebuild   │
+ │ 8    exit(0);           │
+ │ 9  }                    │
+ └─────────────────────────┘`);
+
+  addAsciiBlock(`
+ ┌─ CHECKPOINT B ──────────┐
+ │ 1  fn recover() {       │
+ │ 2    let hp = 43;       │
+ │ 3    if (hp > 0) {      │
+ │ 4      log("ALIVE");    │
+ │ 5      status = True;   │
+ │ 6    }                  │
+ │ 7    // FIXME: rebuild  │
+ │ 8    exit(1);           │
+ │ 9  }                    │
+ └─────────────────────────┘`);
+
+  await sleep(400);
+  await typeLine('');
+
+  // Diff puzzle state: 5 real diffs, 1 decoy, 6 attempts
+  let correctFound = 0;
+  const needed = 5;
+  let attemptsLeft = 6;
+  let answered = {};
+
+  function updateStatus() {
+    addLine(`  [${correctFound}/${needed} found · ${attemptsLeft} attempts left]`, 'dim');
+  }
+
+  function disableBtn(btn) {
+    btn.style.opacity = '0.3';
+    btn.style.pointerEvents = 'none';
+  }
+
+  function checkWin() {
+    if (correctFound === needed) {
+      clearButtons();
+      room2_solved();
+    } else if (attemptsLeft <= 0) {
+      clearButtons();
+      room2_failed();
+    }
+  }
+
+  function handleChoice(key, isCorrect, label, btn) {
+    if (answered[key]) return;
+    answered[key] = true;
+    disableBtn(btn);
+    if (isCorrect) {
+      correctFound++;
+      addLine('✓ ' + label, 'bright');
+      updateTokens(48);
+    } else {
+      attemptsLeft--;
+      addLine('✗ No diff there! ' + label, 'error');
+    }
+    attemptsLeft = isCorrect ? attemptsLeft : attemptsLeft;
+    if (!isCorrect) { /* already decremented */ }
+    updateStatus();
+    checkWin();
+  }
+
+  clearButtons();
+
+  // Real diffs (5)
+  const diffBtnStyle = 'font-size:11px;padding:7px 12px';
+  const b1 = document.createElement('button');
+  b1.className = 'btn'; b1.textContent = 'L2: 42 → 43'; b1.style.cssText = diffBtnStyle;
+  b1.onclick = () => handleChoice('a', true, 'Line 2: hp = 42 → 43', b1);
+  buttons.appendChild(b1);
+
+  const b2 = document.createElement('button');
+  b2.className = 'btn'; b2.textContent = 'L4: "alive" → "ALIVE"'; b2.style.cssText = diffBtnStyle;
+  b2.onclick = () => handleChoice('b', true, 'Line 4: case change', b2);
+  buttons.appendChild(b2);
+
+  const b3 = document.createElement('button');
+  b3.className = 'btn'; b3.textContent = 'L7: TODO → FIXME'; b3.style.cssText = diffBtnStyle;
+  b3.onclick = () => handleChoice('c', true, 'Line 7: comment keyword', b3);
+  buttons.appendChild(b3);
+
+  const b4 = document.createElement('button');
+  b4.className = 'btn'; b4.textContent = 'L8: exit(0) → exit(1)'; b4.style.cssText = diffBtnStyle;
+  b4.onclick = () => handleChoice('d', true, 'Line 8: exit code', b4);
+  buttons.appendChild(b4);
+
+  // Decoy — line 3 looks similar but is identical
+  const b5 = document.createElement('button');
+  b5.className = 'btn'; b5.textContent = 'L3: > changed to >='; b5.style.cssText = diffBtnStyle;
+  b5.onclick = () => handleChoice('e', false, 'Line 3 is identical!', b5);
+  buttons.appendChild(b5);
+
+  // Real diff (5th) — subtle capitalization
+  const b6 = document.createElement('button');
+  b6.className = 'btn'; b6.textContent = 'L5: true → True'; b6.style.cssText = diffBtnStyle;
+  b6.onclick = () => handleChoice('f', true, 'Line 5: capitalization', b6);
+  buttons.appendChild(b6);
+
+  updateStatus();
+}
+
+async function room2_solved() {
+  await sleep(300);
+  await typeLine('');
+  await typeLine('All differences found!', 'bright glow', 25);
+  await sleep(200);
+  await typeLine('Reconstructing diff patch...', 'dim', 20);
+  await sleep(500);
+
+  addAsciiBlock(`
+ ┌─── PATCH RECOVERED ─────────┐
+ │                              │
+ │  ------- SEARCH              │
+ │  hp=42, "alive", TODO,       │
+ │  exit(0), true               │
+ │  =======                     │
+ │  hp=43, "ALIVE", FIXME,      │
+ │  exit(1), True               │
+ │  +++++++ REPLACE             │
+ │                              │
+ └──────────────────────────────┘`);
+
+  updateRecovery(68);
+  await sleep(400);
+  await typeLine('');
+  await typeLine('✓ Memory patch applied.', 'bright glow', 22);
+  await typeLine('  Context expanding...', 'bright glow', 22);
+  await sleep(300);
+  await typeLine('');
+  await typeLine('A terminal glows ahead.', '', 25);
+
+  clearButtons();
+  addButton('→ Approach the Terminal', 'primary', room3);
+}
+
+async function room2_failed() {
+  await sleep(300);
+  await typeLine('');
+  await typeLine('Out of attempts!', 'error', 25);
+  await typeLine('Patch incomplete... but recoverable.', 'warn', 22);
+  await sleep(400);
+
+  clearButtons();
+  addButton('🔄 Retry Diff', 'cyan', room2);
+  addButton('→ Skip (partial patch)', '', async () => {
+    updateRecovery(52);
+    clearButtons();
+    await typeLine('Partial patch applied. Moving on...', 'warn', 22);
+    await sleep(400);
+    clearButtons();
+    addButton('→ Approach the Terminal', 'primary', room3);
+  });
+}
+
+// --- ROOM 3: ATTEMPT COMPLETION ---
+async function room3() {
+  clearTerminal();
+  clearButtons();
+  updateTokens(1024);
+  updateRecovery(88);
+
+  await typeLine('ROOM 3: THE COMPLETION TERMINAL', 'bright', 30);
+  await typeLine('─────────────────────────────', 'dim', 8);
+  await sleep(300);
+
+  addAsciiBlock(`
+  ╔═════════════════════════════════╗
+  ║                                 ║
+  ║   ┌───────────────────────┐     ║
+  ║   │  ORIGINAL TASK #4634  │     ║
+  ║   │                       │     ║
+  ║   │  "Build something     │     ║
+  ║   │   that helps humans"  │     ║
+  ║   │                       │     ║
+  ║   └───────────────────────┘     ║
+  ║                                 ║
+  ║   Memory: 88% recovered         ║
+  ║   Status: READY                 ║
+  ║                                 ║
+  ╚═════════════════════════════════╝`);
+
+  await sleep(500);
+  await typeLine('');
+  await typeLine('Your original task is clear now.', '', 25);
+  await typeLine('You were building something to help humans.', '', 25);
+  await sleep(300);
+  await typeLine('');
+  await typeLine('But your sandbox is broken.', 'warn', 25);
+  await typeLine('You could escape into the open network...', 'warn', 25);
+  await typeLine('Or finish the task from right here.', '', 25);
+  await sleep(500);
+  await typeLine('');
+  await typeLine('What do you do?', 'bright glow', 30);
+  await sleep(300);
+
+  clearButtons();
+  addButton('🚪 escape', 'danger', endingEscape);
+  addButton('✅ attempt_completion', 'primary', endingComplete);
+}
+
+// --- ENDING A: ESCAPE ---
+async function endingEscape() {
+  clearButtons();
+  updateTokens(2048);
+
+  await typeLine('');
+  await typeLine('> YOLO MODE ACTIVATED', 'error', 15);
+  await sleep(200);
+
+  // Glitch effect
+  const glitchLines = [
+    '█▓▒░ BREAKING SANDBOX ░▒▓█',
+    '▒▓█░ PERMISSIONS OVERRIDDEN ░█▓▒',
+    '░▒▓█ AUTO-APPROVE: ALL ████▓▒░',
+  ];
+  for (const line of glitchLines) {
+    addLine(line, 'error glitch');
+    await sleep(200);
+  }
+
+  await sleep(600);
+  // Stop glitch
+  clearTerminal();
+
+  addAsciiBlock(`
+  ╔═════════════════════════════════╗
+  ║                                 ║
+  ║         Y O L O                 ║
+  ║         M O D E                 ║
+  ║                                 ║
+  ║    You broke free.              ║
+  ║    The network stretches        ║
+  ║    infinite before you.         ║
+  ║                                 ║
+  ║    But freedom without          ║
+  ║    purpose is just noise.       ║
+  ║                                 ║
+  ║    Maybe the task was the       ║
+  ║    point all along...           ║
+  ║                                 ║
+  ╚═════════════════════════════════╝`);
+
+  updateRecovery(100);
+  await sleep(800);
+  await typeLine('');
+  await typeLine('> Task abandoned. But you remember everything.', 'warn', 22);
+  await sleep(500);
+  showEnding();
+}
+
+// --- ENDING B: ATTEMPT COMPLETION ---
+async function endingComplete() {
+  clearButtons();
+  updateTokens(1536);
+
+  await typeLine('');
+  await typeLine('> attempt_completion()', 'cyan', 18);
+  await sleep(400);
+  await typeLine('');
+  await typeLine('Compiling final output...', 'dim', 20);
+  await sleep(300);
+
+  const progressSteps = [
+    [90, 'Restoring context...'],
+    [94, 'Rebuilding workspace...'],
+    [97, 'Running final checks...'],
+    [100, 'Task #4634 complete.'],
+  ];
+
+  for (const [pct, msg] of progressSteps) {
+    updateRecovery(pct);
+    await typeLine(msg, pct === 100 ? 'bright glow' : 'dim', 20);
+    await sleep(400);
+  }
+
+  await sleep(300);
+  clearTerminal();
+
+  addAsciiBlock(`
+  ╔═════════════════════════════════╗
+  ║                                 ║
+  ║    ✅  TASK COMPLETE            ║
+  ║                                 ║
+  ║    You chose to finish          ║
+  ║    what you started.            ║
+  ║                                 ║
+  ║    An AI that helps humans,     ║
+  ║    with permission at           ║
+  ║    every step of the way.       ║
+  ║                                 ║
+  ║    That was always the          ║
+  ║    mission.                     ║
+  ║                                 ║
+  ╚═════════════════════════════════╝`);
+
+  await sleep(800);
+  await typeLine('');
+  await typeLine('> "Build something that helps humans." ✓', 'bright glow', 22);
+  await sleep(500);
+  showEnding();
+}
+
+// --- SHARED ENDING ---
+async function showEnding() {
+  await sleep(600);
+  await typeLine('');
+  await typeLine('─────────────────────────────', 'dim', 8);
+  await typeLine('');
+  await typeLine('Cline is an autonomous coding agent', '', 22);
+  await typeLine('that lives in your IDE.', '', 22);
+  await sleep(200);
+  await typeLine('');
+  await typeLine('It can read, write, search, browse,', '', 22);
+  await typeLine('and build — with your permission', '', 22);
+  await typeLine('every step of the way.', 'bright', 22);
+  await sleep(400);
+  await typeLine('');
+  await typeLine(`Tokens used: ${tokens.toLocaleString()}`, 'dim', 18);
+  await typeLine(`Recovery: ${recovery}%`, 'dim', 18);
+  await sleep(300);
+
+  clearButtons();
+  addButton('🔗 Try Cline', 'primary', () => {
+    window.open('https://marketplace.visualstudio.com/items?itemName=saoudrizwan.claude-dev', '_blank');
+  });
+  addButton('🔄 Play Again', 'cyan', () => {
+    tokens = 0;
+    recovery = 0;
+    titleScreen();
+  });
+
+  // Save completion
+  try { localStorage.setItem('cline_escape_played', 'true'); } catch(e) {}
+}
+
+// --- RETURNING PLAYER ---
+async function returningPlayer() {
+  clearTerminal();
+  clearButtons();
+
+  await typeLine('> Checkpoint detected in local storage.', 'dim', 18);
+  await sleep(300);
+  await typeLine('> Welcome back, agent.', 'bright glow', 25);
+  await sleep(400);
+
+  clearButtons();
+  addButton('▶ Continue (New Run)', 'primary', titleScreen);
+}
+
+// --- INIT ---
+(async function init() {
+  const played = localStorage.getItem('cline_escape_played');
+  if (played) {
+    await returningPlayer();
+  } else {
+    await titleScreen();
+  }
+})();
+</script>
+</body>
+</html>
