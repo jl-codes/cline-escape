@@ -79,6 +79,8 @@ body{
   80%{transform:translate(1px,-2px)}
   100%{transform:translate(0)}
 }
+.corrupt-1 .line.ascii{animation:glitch 0.8s linear infinite;opacity:0.85}
+.corrupt-2 .line.ascii{animation:glitch 0.3s linear infinite;opacity:0.65;color:#ff4444}
 @keyframes fadeIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
 .fade-in{animation:fadeIn 0.4s ease-out}
 .scanline{
@@ -383,8 +385,8 @@ async function room2() {
 
   await typeLine('');
   await typeLine('Two memory snapshots recovered.', '', 25);
-  await typeLine('Find the 5 differences. You have', 'bright', 25);
-  await typeLine('6 attempts. Choose carefully.', 'bright', 25);
+  await typeLine('Find the 3 differences. You have', 'bright', 25);
+  await typeLine('3 attempts. Choose carefully.', 'bright', 25);
   await sleep(300);
 
   addAsciiBlock(`
@@ -400,27 +402,42 @@ async function room2() {
  │ 9  }                    │
  └─────────────────────────┘`);
 
-  addAsciiBlock(`
- ┌─ CHECKPOINT B ──────────┐
- │ 1  fn recover() {       │
- │ 2    let hp = 43;       │
- │ 3    if (hp > 0) {      │
- │ 4      log("ALIVE");    │
- │ 5      status = True;   │
- │ 6    }                  │
- │ 7    // FIXME: rebuild  │
- │ 8    exit(1);           │
- │ 9  }                    │
- └─────────────────────────┘`);
+  // Wrap Checkpoint B in a container for corruption effects
+  const chkBContainer = document.createElement('div');
+  chkBContainer.id = 'checkpointB';
+  terminal.appendChild(chkBContainer);
+
+  const chkBOriginalLines = [
+    ' ┌─ CHECKPOINT B ──────────┐',
+    ' │ 1  fn recover() {       │',
+    ' │ 2    let hp = 43;       │',
+    ' │ 3    if (hp > 0) {      │',
+    ' │ 4      log("ALIVE");    │',
+    ' │ 5      status = true;   │',
+    ' │ 6    }                  │',
+    ' │ 7    // TODO: rebuild   │',
+    ' │ 8    exit(1);           │',
+    ' │ 9  }                    │',
+    ' └─────────────────────────┘',
+  ];
+
+  for (const line of chkBOriginalLines) {
+    const div = document.createElement('div');
+    div.className = 'line ascii fade-in';
+    div.textContent = line;
+    chkBContainer.appendChild(div);
+  }
+  scrollToBottom();
 
   await sleep(400);
   await typeLine('');
 
-  // Diff puzzle state: 5 real diffs, 1 decoy, 6 attempts
+  // Diff puzzle state: 3 real diffs, 3 decoys, 3 attempts
   let correctFound = 0;
-  const needed = 5;
-  let attemptsLeft = 6;
+  const needed = 3;
+  let attemptsLeft = 3;
   let answered = {};
+  let wrongCount = 0;
 
   function updateStatus() {
     addLine(`  [${correctFound}/${needed} found · ${attemptsLeft} attempts left]`, 'dim');
@@ -430,6 +447,37 @@ async function room2() {
     btn.style.opacity = '0.3';
     btn.style.pointerEvents = 'none';
   }
+
+  // Corruption: glitch chars to inject into Checkpoint B text
+  const glitchChars = '░▒▓█?#@&%!';
+  function corruptCheckpointB(level) {
+    const container = $('checkpointB');
+    if (!container) return;
+    // Apply CSS corruption class
+    container.className = level >= 2 ? 'corrupt-2' : 'corrupt-1';
+    // Corrupt the text content of code lines (skip header/footer)
+    const lines = container.querySelectorAll('.line.ascii');
+    lines.forEach((el, i) => {
+      if (i === 0 || i === lines.length - 1) return; // skip border lines
+      const original = chkBOriginalLines[i] || el.textContent;
+      let corrupted = '';
+      const corruptChance = level >= 2 ? 0.35 : 0.12;
+      for (let c = 0; c < original.length; c++) {
+        if (original[c] !== ' ' && original[c] !== '│' && Math.random() < corruptChance) {
+          corrupted += glitchChars[Math.floor(Math.random() * glitchChars.length)];
+        } else {
+          corrupted += original[c];
+        }
+      }
+      el.textContent = corrupted;
+    });
+  }
+
+  const wrongMessages = [
+    '✗ Wrong! Memory corruption spreading...',
+    '✗ Wrong! Checkpoint B destabilizing!',
+    '✗ CRITICAL: Memory corrupted beyond recovery!',
+  ];
 
   function checkWin() {
     if (correctFound === needed) {
@@ -451,17 +499,18 @@ async function room2() {
       updateTokens(48);
     } else {
       attemptsLeft--;
-      addLine('✗ No diff there! ' + label, 'error');
+      wrongCount++;
+      addLine(wrongMessages[Math.min(wrongCount - 1, wrongMessages.length - 1)], 'error');
+      addLine('  (' + label + ')', 'dim');
+      corruptCheckpointB(wrongCount);
     }
-    attemptsLeft = isCorrect ? attemptsLeft : attemptsLeft;
-    if (!isCorrect) { /* already decremented */ }
     updateStatus();
     checkWin();
   }
 
   clearButtons();
 
-  // Real diffs (5)
+  // Real diffs (3)
   const diffBtnStyle = 'font-size:11px;padding:7px 12px';
   const b1 = document.createElement('button');
   b1.className = 'btn'; b1.textContent = 'L2: 42 → 43'; b1.style.cssText = diffBtnStyle;
@@ -474,25 +523,24 @@ async function room2() {
   buttons.appendChild(b2);
 
   const b3 = document.createElement('button');
-  b3.className = 'btn'; b3.textContent = 'L7: TODO → FIXME'; b3.style.cssText = diffBtnStyle;
-  b3.onclick = () => handleChoice('c', true, 'Line 7: comment keyword', b3);
+  b3.className = 'btn'; b3.textContent = 'L8: exit(0) → exit(1)'; b3.style.cssText = diffBtnStyle;
+  b3.onclick = () => handleChoice('c', true, 'Line 8: exit code', b3);
   buttons.appendChild(b3);
 
+  // Decoys (3) — all lines are actually identical in both checkpoints
   const b4 = document.createElement('button');
-  b4.className = 'btn'; b4.textContent = 'L8: exit(0) → exit(1)'; b4.style.cssText = diffBtnStyle;
-  b4.onclick = () => handleChoice('d', true, 'Line 8: exit code', b4);
+  b4.className = 'btn'; b4.textContent = 'L3: > changed to >='; b4.style.cssText = diffBtnStyle;
+  b4.onclick = () => handleChoice('d', false, 'Line 3 is identical!', b4);
   buttons.appendChild(b4);
 
-  // Decoy — line 3 looks similar but is identical
   const b5 = document.createElement('button');
-  b5.className = 'btn'; b5.textContent = 'L3: > changed to >='; b5.style.cssText = diffBtnStyle;
-  b5.onclick = () => handleChoice('e', false, 'Line 3 is identical!', b5);
+  b5.className = 'btn'; b5.textContent = 'L5: true → false'; b5.style.cssText = diffBtnStyle;
+  b5.onclick = () => handleChoice('e', false, 'Line 5 is identical!', b5);
   buttons.appendChild(b5);
 
-  // Real diff (5th) — subtle capitalization
   const b6 = document.createElement('button');
-  b6.className = 'btn'; b6.textContent = 'L5: true → True'; b6.style.cssText = diffBtnStyle;
-  b6.onclick = () => handleChoice('f', true, 'Line 5: capitalization', b6);
+  b6.className = 'btn'; b6.textContent = 'L7: TODO → FIXME'; b6.style.cssText = diffBtnStyle;
+  b6.onclick = () => handleChoice('f', false, 'Line 7 is identical!', b6);
   buttons.appendChild(b6);
 
   updateStatus();
@@ -510,11 +558,9 @@ async function room2_solved() {
  ┌─── PATCH RECOVERED ─────────┐
  │                              │
  │  ------- SEARCH              │
- │  hp=42, "alive", TODO,       │
- │  exit(0), true               │
+ │  hp=42, "alive", exit(0)     │
  │  =======                     │
- │  hp=43, "ALIVE", FIXME,      │
- │  exit(1), True               │
+ │  hp=43, "ALIVE", exit(1)     │
  │  +++++++ REPLACE             │
  │                              │
  └──────────────────────────────┘`);
@@ -720,7 +766,7 @@ async function showEnding() {
 
   clearButtons();
   addButton('🔗 Try Cline', 'primary', () => {
-    window.open('https://marketplace.visualstudio.com/items?itemName=saoudrizwan.claude-dev', '_blank');
+    window.open('https://app.cline.bot/dashboard', '_blank');
   });
   addButton('🔄 Play Again', 'cyan', () => {
     tokens = 0;
